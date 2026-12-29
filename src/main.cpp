@@ -1,5 +1,6 @@
-#include <Geode/binding/SimplePlayer.hpp>
 #include <Geode/Geode.hpp>
+#include <Geode/loader/SettingV3.hpp>
+#include <Geode/binding/SimplePlayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/SimplePlayer.hpp>
 #include <Geode/modify/GJGarageLayer.hpp>
@@ -255,7 +256,7 @@ class $modify(MediaSimplePlayer, SimplePlayer) {
             node->setID("media-cube-overlay");
             if (m_firstLayer) m_firstLayer->setVisible(false);
             if (m_secondLayer) m_secondLayer->setVisible(false);
-            if (m_detailSpr) m_detailSpr->setVisible(false);
+            if (m_detailSprite) m_detailSprite->setVisible(false);
             if (m_outlineSprite) m_outlineSprite->setVisible(false);
             this->addChild(node, 10);
         }
@@ -272,7 +273,7 @@ class $modify(MediaProfilePage, ProfilePage) {
                 node->setID("media-cube-overlay");
                 if (player->m_firstLayer) player->m_firstLayer->setVisible(false);
                 if (player->m_secondLayer) player->m_secondLayer->setVisible(false);
-                if (player->m_detailSpr) player->m_detailSpr->setVisible(false);
+                if (player->m_detailSprite) player->m_detailSprite->setVisible(false);
                 if (player->m_outlineSprite) player->m_outlineSprite->setVisible(false);
                 player->addChild(node, 10);
             }
