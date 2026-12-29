@@ -104,7 +104,7 @@ protected:
     void launchPicker(const std::string& desc, std::vector<std::string> exts, bool forceSeq) {
         file::FilePickOptions opts;
         opts.defaultPath = "/sdcard/Download";
-        file::FilePickOptions::Filter f; f.description = desc; f.files = std::move(exts); opts.filters.push_back(std::move(f));
+        file::FilePickOptions::Filter f; f.description = desc; f.files = std::unordered_set<std::string>(exts.begin(), exts.end()); opts.filters.push_back(std::move(f));
 
         m_pickTask.spawn(file::pick(file::PickMode::OpenFile, opts), [this, forceSeq](auto res) {
             if (res.isErr()) {
