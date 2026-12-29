@@ -110,7 +110,7 @@ static std::vector<RgbFrame> decodeVideoAndroid(const fs::path& videoPath, int t
             AMediaFormat_getInt32(ofmt, AMEDIAFORMAT_KEY_WIDTH, &vidW);
             AMediaFormat_getInt32(ofmt, AMEDIAFORMAT_KEY_HEIGHT, &vidH);
             if (!AMediaFormat_getInt32(ofmt, AMEDIAFORMAT_KEY_STRIDE, &stride)) stride = vidW;
-            if (!AMediaFormat_getInt32(ofmt, AMEDIAFORMAT_KEY_SLICE_HEIGHT, &sliceH)) sliceH = vidH;
+            if (!AMediaFormat_getInt32(ofmt, "slice-height", &sliceH)) sliceH = vidH;
             AMediaFormat_getInt32(ofmt, AMEDIAFORMAT_KEY_COLOR_FORMAT, &colorFmt);
             AMediaFormat_delete(ofmt);
         } else if (outIdx >= 0) {
