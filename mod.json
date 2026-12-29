@@ -1,0 +1,26 @@
+{
+"geode": "6.2.0",
+"gd": {
+"win": "2.2091",
+"android": "2.2091"
+},
+"id": "custom.media-cube",
+"name": "Custom Media & 3D Cube",
+"version": "v1.3.0",
+"developer": "Custom",
+"description": "Replace your cube in levels, the Icon Kit, and your Profile with full-color images, GIFs, video sequences, or 3D .obj models.",
+"settings": {
+"enabled": { "type": "bool", "name": "Enable Custom Cube", "default": true },
+"show-in-garage": { "type": "bool", "name": "Show in Icon Kit / Shop", "default": true },
+"show-in-profile": { "type": "bool", "name": "Show on My Profile Page", "default": true },
+"media-file": { "type": "file", "name": "Image / GIF / Video Frame / 3D .obj", "default": "" },
+"is-sequence": { "type": "bool", "name": "Video Frame Sequence Mode", "default": false },
+"fps": { "type": "float", "name": "Animation Speed (FPS)", "default": 24.0, "min": 1.0, "max": 120.0 },
+"scale": { "type": "float", "name": "Size Multiplier", "default": 1.0, "min": 0.1, "max": 5.0 },
+"start-frame": { "type": "int", "name": "Start Frame", "default": 1, "min": 1, "max": 9999 },
+"end-frame": { "type": "int", "name": "End Frame (0 = All)", "default": 0, "min": 0, "max": 9999 },
+"spin-3d-x": { "type": "float", "name": "3D Spin X (deg/sec)", "default": 45.0, "min": -360.0, "max": 360.0 },
+"spin-3d-y": { "type": "float", "name": "3D Spin Y (deg/sec)", "default": 90.0, "min": -360.0, "max": 360.0 },
+"rotate-with-cube": { "type": "bool", "name": "Rotate With Cube", "default": true }
+}
+}
