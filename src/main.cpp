@@ -13,6 +13,7 @@
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/file.hpp>
+#include <Geode/utils/async.hpp>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -63,10 +64,10 @@ static void importObjIntoEditor(LevelEditorLayer* editor, const fs::path& objPat
     editor->createObjectsFromString(objStr.str().c_str(), true, true);
     FLAlertLayer::create("3D Imported", "Placed 3D model vertices into your level!", "OK")->show();
 }
-
 class MediaControlPopup : public geode::Popup {
 protected:
     LevelEditorLayer* m_editor = nullptr;
+    async::TaskHolder<Result<std::optional<std::filesystem::path>>> m_pickTask;
 
     bool init(LevelEditorLayer* editor) {
         if (!Popup::init(390.f, 230.f)) return false;
@@ -141,14 +142,33 @@ protected:
     void onTogProf(CCObject* s) { Mod::get()->setSettingValue("show-in-profile", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
 
     void onPickFile(CCObject*) {
-        async::spawn(file::pick(file::PickMode::OpenFile, {}), [](auto res) {
-            if (res.isOk()) {
-                if (auto opt = res.unwrap(); opt.has_value() && !opt->empty()) {
-                    Mod::get()->setSettingValue("media-file", opt->string());
-                    Mod::get()->setSettingValue("enabled", true);
-                    FLAlertLayer::create("Loaded", "Selected file! Re-enter Icon Kit or Level to preview.", "OK")->show();
+        m_pickTask.spawn(file::pick(file::PickMode::OpenFile, {}), [](Result<std::optional<std::filesystem::path>> res) {
+            if (res.isErr()) {
+                FLAlertLayer::create("Picker Error", res.unwrapErr().c_str(), "OK")->show();
+                return;
+            }
+            auto opt = res.unwrap();
+            if (!opt.has_value() || opt->empty()) return;
+
+            fs::path picked = *opt;
+            std::error_code ec;
+            auto saveDir = Mod::get()->getSaveDir();
+            fs::create_directories(saveDir, ec);
+            auto dest = saveDir / ("active_media" + picked.extension().string());
+            fs::copy_file(picked, dest, fs::copy_options::overwrite_existing, ec);
+
+            std::string finalPath = (!ec && fs::exists(dest)) ? dest.string() : picked.string();
+            CCTextureCache::sharedTextureCache()->removeTextureForKey(finalPath.c_str());
+
+            Mod::get()->setSettingValue("media-file", finalPath);
+            Mod::get()->setSettingValue("enabled", true);
+
+            if (auto* garage = CCDirector::sharedDirector()->getRunningScene()->getChildByType<GJGarageLayer>(0)) {
+                if (garage->m_playerObject) {
+                    garage->m_playerObject->updatePlayerFrame(GameManager::get()->getPlayerFrame(), IconType::Cube);
                 }
             }
+            FLAlertLayer::create("Loaded!", fmt::format("Applied: {}", picked.filename().string()).c_str(), "OK")->show();
         });
     }
 
@@ -163,6 +183,11 @@ protected:
 
     void onClear(CCObject*) {
         Mod::get()->setSettingValue("media-file", std::string(""));
+        if (auto* garage = CCDirector::sharedDirector()->getRunningScene()->getChildByType<GJGarageLayer>(0)) {
+            if (garage->m_playerObject) {
+                garage->m_playerObject->updatePlayerFrame(GameManager::get()->getPlayerFrame(), IconType::Cube);
+            }
+        }
         FLAlertLayer::create("Cleared", "Reset cube back to standard GD icon.", "OK")->show();
     }
 
@@ -388,9 +413,14 @@ class $modify(MediaPlayerObject, PlayerObject) {
 class $modify(MediaSimplePlayer, SimplePlayer) {
     void updatePlayerFrame(int frame, IconType type) {
         SimplePlayer::updatePlayerFrame(frame, type);
+        if (auto existing = this->getChildByID("media-cube-overlay")) existing->removeFromParent();
+        if (m_firstLayer) m_firstLayer->setVisible(true);
+        if (m_secondLayer) m_secondLayer->setVisible(true);
+        if (m_detailSprite) m_detailSprite->setVisible(true);
+        if (m_outlineSprite) m_outlineSprite->setVisible(true);
+
         if (!Mod::get()->getSettingValue<bool>("enabled") || !Mod::get()->getSettingValue<bool>("show-in-garage") || type != IconType::Cube) return;
         if (!this->getParent() || !typeinfo_cast<GJGarageLayer*>(this->getParent())) return;
-        if (auto existing = this->getChildByID("media-cube-overlay")) existing->removeFromParent();
         if (auto node = MediaOverlayNode::create(Mod::get()->getSettingValue<std::string>("media-file"))) {
             node->setID("media-cube-overlay");
             if (m_firstLayer) m_firstLayer->setVisible(false);
