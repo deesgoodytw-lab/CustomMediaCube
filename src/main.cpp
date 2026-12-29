@@ -201,7 +201,7 @@ static void placeVideoInLevel(LevelEditorLayer* editor, const fs::path& filePath
     float screenH = frames[0].h * blockStep;
     objStr << "1,211,2," << cam.x << ",3," << cam.y
            << ",128," << ((screenW + 6.f) / 30.f) << ",129," << ((screenH + 6.f) / 30.f)
-           << ",21,1,41,1,43,0a0.00a0.05a0a0,24,-1;";
+           << ",21,1011,41,1,43,0a0.00a0.05a0a0,24,-1;";
 
     auto colorDist = [](const uint8_t* a, const uint8_t* b) {
         return std::abs(int(a[0]) - int(b[0])) + std::abs(int(a[1]) - int(b[1])) + std::abs(int(a[2]) - int(b[2]));
@@ -232,7 +232,7 @@ static void placeVideoInLevel(LevelEditorLayer* editor, const fs::path& filePath
 
                 // Object 1764 = soft anti-aliased glow circle, 24=1 (Z-layer above black backing)
                 objStr << "1,1764,2," << px << ",3," << py << ",128," << sx << ",129," << circleScaleY
-                       << ",21,1,41,1,43," << hsv << ",57," << frameGid << ",24,1;";
+                       << ",21,1011,41,1,43," << hsv << ",57," << frameGid << ",24,1;";
                 totalBlocks++;
                 gx += run;
             }
@@ -248,7 +248,7 @@ static void placeVideoInLevel(LevelEditorLayer* editor, const fs::path& filePath
         } else {
             int lastFrameGid = baseFrameGid + static_cast<int>(frames.size() - 1);
             objStr << "1,1049,2," << ctrlX << ",3," << ctrlY << ",57," << stepGid << ",62,1,87,1,51," << lastFrameGid << ",56,0;";
-            objStr << "1,1268,2," << (cam.x - 165.f) << ",3," << ctrlY << ",51," << baseStepGid << ",63,0.05;";
+            objStr << "1,1268,2," << (15.0f) << ",3," << ctrlY << ",51," << baseStepGid << ",63,0.05;";
         }
 
         objStr << "1,1049,2," << ctrlX << ",3," << (ctrlY - 15.f) << ",57," << stepGid << ",62,1,87,1,51," << frameGid << ",56,1;";
