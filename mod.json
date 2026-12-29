@@ -5,7 +5,7 @@
 },
 "id": "level.video-importer",
 "name": "Video Importer",
-"version": "v2.2.0",
+"version": "v2.4.0",
 "developer": "Custom",
 "description": "Imports MP4/MOV/WEBM videos directly into the Geometry Dash Level Editor.",
 "settings": {
