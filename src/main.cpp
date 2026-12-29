@@ -1,9 +1,14 @@
 #include <Geode/Geode.hpp>
 #include <Geode/binding/SimplePlayer.hpp>
+#include <Geode/binding/LevelEditorLayer.hpp>
+#include <Geode/binding/EditorUI.hpp>
+#include <Geode/binding/GJGarageLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/SimplePlayer.hpp>
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/ProfilePage.hpp>
+#include <Geode/modify/EditorUI.hpp>
+#include <Geode/ui/GeodeUI.hpp>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -21,6 +26,53 @@ namespace fs = std::filesystem;
 struct Vec3 { float x, y, z; };
 struct Tri { int a, b, c; };
 
+// Spawns a 3D .obj model directly into the active Level Editor as real GD objects!
+static void importObjIntoEditor(LevelEditorLayer* editor, const fs::path& objPath) {
+    if (!editor || !fs::exists(objPath)) return;
+    std::ifstream file(objPath);
+    if (!file) return;
+
+    std::vector<Vec3> verts;
+    std::string line;
+    Vec3 minV{1e9f, 1e9f, 1e9f}, maxV{-1e9f, -1e9f, -1e9f};
+
+    while (std::getline(file, line)) {
+        std::istringstream iss(line);
+        std::string prefix;
+        iss >> prefix;
+        if (prefix == "v") {
+            Vec3 v{};
+            iss >> v.x >> v.y >> v.z;
+            minV = {std::min(minV.x, v.x), std::min(minV.y, v.y), std::min(minV.z, v.z)};
+            maxV = {std::max(maxV.x, v.x), std::max(maxV.y, v.y), std::max(maxV.z, v.z)};
+            verts.push_back(v);
+        }
+    }
+    if (verts.empty()) return;
+
+    Vec3 center{(minV.x + maxV.x) * 0.5f, (minV.y + maxV.y) * 0.5f, (minV.z + maxV.z) * 0.5f};
+    float ext = std::max({maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z, 0.001f});
+    float scale = 150.f / ext;
+
+    // Place near current camera center in the editor
+    CCPoint cam = editor->m_objectLayer ? editor->m_objectLayer->convertToNodeSpace(CCDirector::sharedDirector()->getWinSize() / 2) : CCPoint(300.f, 200.f);
+    std::stringstream objStr;
+    size_t step = std::max<size_t>(1, verts.size() / 400); // Cap at 400 clean objects so editor stays fast
+
+    for (size_t i = 0; i < verts.size(); i += step) {
+        float vx = (verts[i].x - center.x) * scale;
+        float vy = (verts[i].y - center.y) * scale;
+        float vz = (verts[i].z - center.z) * scale;
+        float fov = 240.f / (240.f + vz);
+        float px = cam.x + vx * fov;
+        float py = cam.y + vy * fov;
+        float sc = std::clamp(fov * 0.6f, 0.2f, 1.5f);
+        objStr << "1,1764,2," << px << ",3," << py << ",32," << sc << ";";
+    }
+
+    editor->createObjectsFromString(objStr.str().c_str(), true, true);
+    FLAlertLayer::create("3D Model Imported", "Placed 3D model vertices into your level at camera center!", "OK")->show();
+}
 class MediaOverlayNode : public CCNode {
 protected:
     CCSprite* m_sprite = nullptr;
@@ -29,9 +81,7 @@ protected:
     std::vector<Vec3> m_verts;
     std::vector<Tri> m_tris;
     bool m_is3D = false;
-    float m_rotX = 0.f;
-    float m_rotY = 0.f;
-    float m_timer = 0.f;
+    float m_rotX = 0.f, m_rotY = 0.f, m_timer = 0.f;
     size_t m_currentIdx = 0;
 
 public:
@@ -54,7 +104,6 @@ public:
         if (!file) return false;
         std::string line;
         Vec3 minV{1e9f, 1e9f, 1e9f}, maxV{-1e9f, -1e9f, -1e9f};
-
         while (std::getline(file, line)) {
             std::istringstream iss(line);
             std::string prefix;
@@ -78,23 +127,20 @@ public:
             }
         }
         if (m_verts.empty() || m_tris.empty()) return false;
-
         Vec3 center{(minV.x + maxV.x) * 0.5f, (minV.y + maxV.y) * 0.5f, (minV.z + maxV.z) * 0.5f};
-        float maxExtent = std::max({maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z, 0.001f});
-        float norm = 26.f / maxExtent;
+        float norm = 26.f / std::max({maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z, 0.001f});
         for (auto& v : m_verts) v = {(v.x - center.x) * norm, (v.y - center.y) * norm, (v.z - center.z) * norm};
-
         m_drawNode = CCDrawNode::create();
         this->addChild(m_drawNode);
         m_is3D = true;
         return true;
     }
+
     void render3D() {
         if (!m_drawNode) return;
         m_drawNode->clear();
         float cx = std::cos(m_rotX * 0.01745329f), sx = std::sin(m_rotX * 0.01745329f);
         float cy = std::cos(m_rotY * 0.01745329f), sy = std::sin(m_rotY * 0.01745329f);
-
         std::vector<Vec3> rotVerts(m_verts.size());
         std::vector<CCPoint> proj(m_verts.size());
         for (size_t i = 0; i < m_verts.size(); ++i) {
@@ -105,14 +151,12 @@ public:
             float fov = 90.f / (90.f + z2);
             proj[i] = CCPoint(x1 * fov, y2 * fov);
         }
-
         std::vector<std::pair<float, size_t>> order(m_tris.size());
         for (size_t i = 0; i < m_tris.size(); ++i) {
             const auto& t = m_tris[i];
             order[i] = {(rotVerts[t.a].z + rotVerts[t.b].z + rotVerts[t.c].z) / 3.f, i};
         }
         std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-
         for (const auto& [_, ti] : order) {
             const auto& t = m_tris[ti];
             Vec3 p0 = rotVerts[t.a], p1 = rotVerts[t.b], p2 = rotVerts[t.c];
@@ -133,16 +177,13 @@ public:
         file.seekg(0, std::ios::beg);
         std::vector<unsigned char> buffer(size);
         if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) return false;
-
         int* delays = nullptr;
         int w = 0, h = 0, frames = 0, comp = 0;
         unsigned char* data = stbi_load_gif_from_memory(buffer.data(), static_cast<int>(size), &delays, &w, &h, &frames, &comp, 4);
         if (!data || frames <= 0) { if (data) stbi_image_free(data); if (delays) free(delays); return false; }
-
         int s = std::clamp(startF - 1, 0, frames - 1);
         int e = (endF <= 0 || endF > frames) ? frames : endF;
         if (s >= e) { s = 0; e = frames; }
-
         size_t frameBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
         for (int i = s; i < e; ++i) {
             auto* tex = new CCTexture2D();
@@ -158,18 +199,15 @@ public:
         if (!CCNode::init() || filePath.empty() || !fs::exists(filePath)) return false;
         auto ext = filePath.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-
         if (ext == ".obj") {
             if (!loadObjModel(filePath)) return false;
             render3D();
             this->scheduleUpdate();
             return true;
         }
-
         bool seqMode = Mod::get()->getSettingValue<bool>("is-sequence");
         int startF = std::max(1, static_cast<int>(Mod::get()->getSettingValue<int64_t>("start-frame")));
         int endF = static_cast<int>(Mod::get()->getSettingValue<int64_t>("end-frame"));
-
         if (ext == ".gif" && !seqMode) {
             if (!loadGifFrames(filePath, startF, endF)) return false;
         } else if (seqMode) {
@@ -191,7 +229,6 @@ public:
         } else {
             if (auto* tex = CCTextureCache::sharedTextureCache()->addImage(filePath.string().c_str(), false)) { tex->retain(); m_textures.push_back(tex); }
         }
-
         if (m_textures.empty()) return false;
         m_sprite = CCSprite::createWithTexture(m_textures[0]);
         if (!m_sprite) return false;
@@ -202,6 +239,7 @@ public:
         this->scheduleUpdate();
         return true;
     }
+
     void update(float dt) override {
         this->setScale(static_cast<float>(Mod::get()->getSettingValue<double>("scale")));
         if (m_is3D) {
@@ -222,10 +260,8 @@ public:
         }
     }
 };
-
 class $modify(MediaPlayerObject, PlayerObject) {
     struct Fields { MediaOverlayNode* m_mediaNode = nullptr; };
-
     bool init(int player, int ship, GJBaseGameLayer* gameLayer, CCLayer* layer, bool playLayer) {
         if (!PlayerObject::init(player, ship, gameLayer, layer, playLayer)) return false;
         if (!Mod::get()->getSettingValue<bool>("enabled")) return true;
@@ -239,12 +275,9 @@ class $modify(MediaPlayerObject, PlayerObject) {
         }
         return true;
     }
-
     void update(float dt) override {
         PlayerObject::update(dt);
-        if (m_fields->m_mediaNode && !Mod::get()->getSettingValue<bool>("rotate-with-cube")) {
-            m_fields->m_mediaNode->setRotation(-this->getRotation());
-        }
+        if (m_fields->m_mediaNode && !Mod::get()->getSettingValue<bool>("rotate-with-cube")) m_fields->m_mediaNode->setRotation(-this->getRotation());
     }
 };
 
@@ -279,6 +312,53 @@ class $modify(MediaProfilePage, ProfilePage) {
                 if (player->m_outlineSprite) player->m_outlineSprite->setVisible(false);
                 player->addChild(node, 10);
             }
+        }
+    }
+};
+
+// Direct Button inside the Cube Shop / Icon Kit!
+class $modify(MediaGarageLayer, GJGarageLayer) {
+    bool init() {
+        if (!GJGarageLayer::init()) return false;
+        auto spr = CCSprite::createWithSpriteFrameName("GJ_plusBtn_001.png");
+        spr->setScale(0.75f);
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(MediaGarageLayer::onOpenCubeMedia));
+        auto menu = CCMenu::createWithItem(btn);
+        menu->setPosition({35.f, 80.f});
+        this->addChild(menu, 20);
+        return true;
+    }
+    void onOpenCubeMedia(CCObject*) {
+        geode::openSettingsPopup(Mod::get());
+    }
+};
+
+// Direct Import Button inside the Level Editor!
+class $modify(MediaEditorUI, EditorUI) {
+    bool init(LevelEditorLayer* editor) {
+        if (!EditorUI::init(editor)) return false;
+        auto spr = CCSprite::createWithSpriteFrameName("GJ_plusBtn_001.png");
+        spr->setScale(0.7f);
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(MediaEditorUI::onImportLevelMedia));
+        auto menu = CCMenu::createWithItem(btn);
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        menu->setPosition({winSize.width - 110.f, winSize.height - 28.f});
+        this->addChild(menu, 20);
+        return true;
+    }
+    void onImportLevelMedia(CCObject*) {
+        auto pathStr = Mod::get()->getSettingValue<std::string>("media-file");
+        if (pathStr.empty()) {
+            geode::openSettingsPopup(Mod::get());
+            return;
+        }
+        fs::path p(pathStr);
+        auto ext = p.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+        if (ext == ".obj") {
+            importObjIntoEditor(m_editorLayer, p);
+        } else {
+            geode::openSettingsPopup(Mod::get());
         }
     }
 };
