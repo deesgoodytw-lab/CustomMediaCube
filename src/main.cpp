@@ -511,7 +511,6 @@ class $modify(MediaPlayerObject, PlayerObject) {
             if (m_iconSprite) m_iconSprite->setVisible(false);
             if (m_iconSpriteSecondary) m_iconSpriteSecondary->setVisible(false);
             if (m_iconSpriteWhitener) m_iconSpriteWhitener->setVisible(false);
-cat << 'EOF' >> "$HOME/CustomMediaCube/src/main.cpp"
             if (m_iconGlow) m_iconGlow->setVisible(false);
             this->addChild(node, 10);
             m_fields->m_mediaNode = node;
