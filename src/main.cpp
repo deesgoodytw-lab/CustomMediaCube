@@ -12,7 +12,7 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_GIF
-#include <stb_image.h>
+#include "stb_image.h"
 
 using namespace geode::prelude;
 namespace fs = std::filesystem;
