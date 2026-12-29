@@ -3,11 +3,11 @@
 "gd": {
 "android": "2.2091"
 },
-"id": "custom.media-cube",
-"name": "Level Video Importer",
-"version": "v2.0.0",
+"id": "level.video-importer",
+"name": "Video Importer",
+"version": "v2.1.0",
 "developer": "Custom",
-"description": "Imports full MP4/MOV/WEBM videos and GIFs directly into the Level Editor.",
+"description": "Imports MP4/MOV/WEBM videos directly into the Geometry Dash Level Editor.",
 "settings": {
 "grid-width": { "type": "int", "name": "Grid Width", "default": 20, "min": 8, "max": 40 },
 "fps": { "type": "float", "name": "Playback FPS", "default": 3.0, "min": 1.0, "max": 15.0 },

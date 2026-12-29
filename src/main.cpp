@@ -18,9 +18,6 @@
 #include <vector>
 #include <cmath>
 
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
-
 using namespace geode::prelude;
 namespace fs = std::filesystem;
 
@@ -167,9 +164,10 @@ static std::vector<RgbFrame> decodeVideoAndroid(const fs::path& videoPath, int t
     close(fd);
     return out;
 }
+
 static void placeVideoInLevel(LevelEditorLayer* editor, const fs::path& filePath) {
     if (!editor || filePath.empty() || !fs::exists(filePath)) {
-        FLAlertLayer::create("No Video", "Tap PICK MP4 / VIDEO / GIF first!", "OK")->show();
+        FLAlertLayer::create("No Video", "Tap PICK VIDEO first!", "OK")->show();
         return;
     }
 
@@ -178,44 +176,9 @@ static void placeVideoInLevel(LevelEditorLayer* editor, const fs::path& filePath
     float sc = std::clamp(static_cast<float>(Mod::get()->getSettingValue<double>("scale")), 0.25f, 4.f);
     int maxFrames = std::clamp(static_cast<int>(Mod::get()->getSettingValue<int64_t>("max-frames")), 10, 600);
 
-    auto ext = filePath.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-
-    std::vector<RgbFrame> frames;
-    if (ext == ".gif") {
-        auto bytesRes = file::readBinary(asp::fs::Path(filePath.string()));
-        if (bytesRes.isOk()) {
-            auto buf = bytesRes.unwrap();
-            int* delays = nullptr;
-            int w = 0, h = 0, count = 0, comp = 0;
-            uint8_t* data = stbi_load_gif_from_memory(buf.data(), static_cast<int>(buf.size()), &delays, &w, &h, &count, &comp, 4);
-            if (data && count > 0) {
-                int targetH = std::max(1, (h * targetW) / w);
-                size_t fBytes = static_cast<size_t>(w) * h * 4;
-                int limit = std::min(count, maxFrames);
-                for (int i = 0; i < limit; ++i) {
-                    RgbFrame fr{targetW, targetH, std::vector<uint8_t>(targetW * targetH * 3)};
-                    const uint8_t* src = data + i * fBytes;
-                    for (int gy = 0; gy < targetH; ++gy) {
-                        int sy = (gy * h) / targetH;
-                        for (int gx = 0; gx < targetW; ++gx) {
-                            int sx = (gx * w) / targetW;
-                            size_t si = (sy * w + sx) * 4, di = (gy * targetW + gx) * 3;
-                            fr.rgb[di] = src[si]; fr.rgb[di + 1] = src[si + 1]; fr.rgb[di + 2] = src[si + 2];
-                        }
-                    }
-                    frames.push_back(std::move(fr));
-                }
-            }
-            if (data) stbi_image_free(data);
-            if (delays) free(delays);
-        }
-    } else {
-        frames = decodeVideoAndroid(filePath, targetW, fps, maxFrames);
-    }
-
+    auto frames = decodeVideoAndroid(filePath, targetW, fps, maxFrames);
     if (frames.empty()) {
-        FLAlertLayer::create("Decode Failed", "Could not extract video frames. Try an MP4 or GIF.", "OK")->show();
+        FLAlertLayer::create("Decode Failed", "Could not decode video. Try an MP4/MOV/WEBM file.", "OK")->show();
         return;
     }
 
@@ -267,7 +230,7 @@ protected:
     bool init(LevelEditorLayer* editor) {
         if (!Popup::init(420.f, 225.f)) return false;
         m_editor = editor;
-        this->setTitle("Level Video Importer");
+        this->setTitle("Video Importer");
         auto win = m_mainLayer->getContentSize();
 
         auto makeBox = [&](const char* label, const std::string& val, float x, std::function<void(const std::string&)> cb) {
@@ -304,15 +267,15 @@ protected:
             if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("scale", std::clamp(*v, 0.25, 4.0));
         });
 
-        auto b1 = CCMenuItemSpriteExtra::create(ButtonSprite::create("PICK MP4 / VIDEO / GIF", "goldFont.fnt", "GJ_button_01.png", 0.72f), this, menu_selector(LevelVideoPopup::onPickVideo));
+        auto b1 = CCMenuItemSpriteExtra::create(ButtonSprite::create("PICK VIDEO", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(LevelVideoPopup::onPickVideo));
         b1->setPosition({win.width / 2.f, 118.f});
         m_buttonMenu->addChild(b1);
 
-        auto b2 = CCMenuItemSpriteExtra::create(ButtonSprite::create("IMPORT VIDEO INTO LEVEL", "goldFont.fnt", "GJ_button_02.png", 0.75f), this, menu_selector(LevelVideoPopup::onImport));
+        auto b2 = CCMenuItemSpriteExtra::create(ButtonSprite::create("IMPORT INTO LEVEL", "goldFont.fnt", "GJ_button_02.png", 0.75f), this, menu_selector(LevelVideoPopup::onImport));
         b2->setPosition({win.width / 2.f, 74.f});
         m_buttonMenu->addChild(b2);
 
-        m_statusLbl = CCLabelBMFont::create("Select any .mp4, .mov, .webm, or .gif", "chatFont.fnt");
+        m_statusLbl = CCLabelBMFont::create("Select any .mp4, .mov, or .webm video", "chatFont.fnt");
         m_statusLbl->setScale(0.8f);
         m_statusLbl->setPosition({win.width / 2.f, 32.f});
         m_mainLayer->addChild(m_statusLbl);
