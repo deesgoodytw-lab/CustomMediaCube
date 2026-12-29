@@ -187,39 +187,59 @@ static void placeVideoInLevel(LevelEditorLayer* editor, const fs::path& filePath
         : CCPoint(300.f, 200.f);
 
     float blockStep = 7.5f * sc;
-    float blockScale = 0.25f * sc;
-    float xPerFrame = 311.58f / fps;
-    int baseGid = 100;
+    float blockScale = 0.52f * sc; // Solid seamless pixels with no gaps!
+    float delaySec = 1.0f / fps;
+    int baseFrameGid = 100;
+    int baseStepGid = 1000;
     std::stringstream objStr;
     int totalBlocks = 0;
 
     for (size_t fi = 0; fi < frames.size(); ++fi) {
         const auto& fr = frames[fi];
-        int gid = baseGid + static_cast<int>(fi);
-        float tx = cam.x + fi * xPerFrame;
-        float screenX = tx + 110.f;
+        int frameGid = baseFrameGid + static_cast<int>(fi);
+        int stepGid = baseStepGid + static_cast<int>(fi);
+        int nextStepGid = baseStepGid + static_cast<int>((fi + 1) % frames.size());
 
+        // All frames stacked in ONE stationary screen at camera center!
         for (int gy = 0; gy < fr.h; ++gy) {
             for (int gx = 0; gx < fr.w; ++gx) {
                 size_t idx = (gy * fr.w + gx) * 3;
-                float px = screenX + (gx - fr.w * 0.5f) * blockStep;
+                float px = cam.x + (gx - fr.w * 0.5f) * blockStep;
                 float py = cam.y + ((fr.h - 1 - gy) - fr.h * 0.5f) * blockStep;
                 auto hsv = rgbToGdHsv(fr.rgb[idx], fr.rgb[idx + 1], fr.rgb[idx + 2]);
-                objStr << "1,917,2," << px << ",3," << py << ",32," << blockScale << ",21,1,41,1,43," << hsv << ",57," << gid << ";";
+                objStr << "1,917,2," << px << ",3," << py << ",32," << blockScale << ",21,1,41,1,43," << hsv << ",57," << frameGid << ";";
                 totalBlocks++;
             }
         }
 
+        // Compact Spawn-Triggered control strip neatly below the screen (works in Platformer & Classic!)
+        float ctrlX = cam.x - 140.f + (fi * 8.f);
+        float ctrlY = cam.y - (fr.h * 0.5f * blockStep) - 35.f;
+
         if (fi > 0) {
-            objStr << "1,1049,2," << (cam.x - 150.f + fi * 1.5f) << ",3," << (cam.y - 110.f) << ",51," << gid << ",56,0;";
-            objStr << "1,1049,2," << tx << ",3," << (cam.y - 80.f) << ",51," << (gid - 1) << ",56,0;";
+            // Hide frames 1..N at level start
+            objStr << "1,1049,2," << ctrlX << ",3," << (ctrlY - 45.f) << ",51," << frameGid << ",56,0;";
+            // When stepGid triggers: turn OFF previous frame
+            int prevFrameGid = baseFrameGid + static_cast<int>(fi - 1);
+            objStr << "1,1049,2," << ctrlX << ",3," << ctrlY << ",57," << stepGid << ",62,1,87,1,51," << prevFrameGid << ",56,0;";
+        } else {
+            // When looping back to frame 0: turn OFF last frame
+            int lastFrameGid = baseFrameGid + static_cast<int>(frames.size() - 1);
+            objStr << "1,1049,2," << ctrlX << ",3," << ctrlY << ",57," << stepGid << ",62,1,87,1,51," << lastFrameGid << ",56,0;";
+            // Kick off the loop automatically at level start!
+            objStr << "1,1268,2," << (cam.x - 165.f) << ",3," << ctrlY << ",51," << baseStepGid << ",63,0.05;";
         }
-        objStr << "1,1049,2," << tx << ",3," << (cam.y - 50.f) << ",51," << gid << ",56,1;";
+
+        // Turn ON current frame
+        objStr << "1,1049,2," << ctrlX << ",3," << (ctrlY - 15.f) << ",57," << stepGid << ",62,1,87,1,51," << frameGid << ",56,1;";
+        // Spawn next frame after 1/FPS seconds (auto-loops forever even while standing still!)
+        objStr << "1,1268,2," << ctrlX << ",3," << (ctrlY - 30.f) << ",57," << stepGid << ",62,1,87,1,51," << nextStepGid << ",63," << delaySec << ";";
     }
 
     editor->createObjectsFromString(objStr.str().c_str(), true, true);
-    FLAlertLayer::create("Video Imported!", fmt::format("Placed {} frames ({} blocks) across your level!", frames.size(), totalBlocks).c_str(), "OK")->show();
+    FLAlertLayer::create("Video Imported!", fmt::format("Placed stationary {}x{} screen ({} frames, {} blocks)!", frames[0].w, frames[0].h, frames.size(), totalBlocks).c_str(), "OK")->show();
 }
+
 class LevelVideoPopup : public geode::Popup {
 protected:
     LevelEditorLayer* m_editor = nullptr;
