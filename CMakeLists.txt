@@ -1,17 +1,22 @@
 cmake_minimum_required(VERSION 3.21)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64")
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(CustomMediaCube VERSION 1.3.0)
+project(LevelVideoImporter VERSION 2.0.0)
 
 add_library(${PROJECT_NAME} SHARED
     src/main.cpp
 )
 
 if (NOT DEFINED ENV{GEODE_SDK})
-    message(FATAL_ERROR "Unable to find Geode SDK! Please define GEODE_SDK environment variable.")
+    message(FATAL_ERROR "Unable to find Geode SDK!")
 endif()
 
 add_subdirectory($ENV{GEODE_SDK} ${CMAKE_CURRENT_BINARY_DIR}/geode)
 setup_geode_mod(${PROJECT_NAME})
+
+if (ANDROID)
+    target_link_libraries(${PROJECT_NAME} mediandk android)
+endif()
