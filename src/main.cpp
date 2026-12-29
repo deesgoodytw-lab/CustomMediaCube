@@ -32,7 +32,10 @@ struct Vec3 { float x, y, z; };
 struct Tri { int a, b, c; };
 
 static void importObjIntoEditor(LevelEditorLayer* editor, const fs::path& objPath) {
-    if (!editor || !fs::exists(objPath)) return;
+    if (!editor || objPath.empty() || !fs::exists(objPath)) {
+        FLAlertLayer::create("No 3D File", "Tap PICK 3D .OBJ first to select a 3D model!", "OK")->show();
+        return;
+    }
     std::ifstream file(objPath);
     if (!file) return;
     std::vector<Vec3> verts;
@@ -55,127 +58,164 @@ static void importObjIntoEditor(LevelEditorLayer* editor, const fs::path& objPat
     float scale = 150.f / std::max({maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z, 0.001f});
     CCPoint cam = editor->m_objectLayer ? editor->m_objectLayer->convertToNodeSpace(CCDirector::sharedDirector()->getWinSize() / 2) : CCPoint(300.f, 200.f);
     std::stringstream objStr;
-    size_t step = std::max<size_t>(1, verts.size() / 400);
+    size_t step = std::max<size_t>(1, verts.size() / 450);
     for (size_t i = 0; i < verts.size(); i += step) {
         float vx = (verts[i].x - center.x) * scale, vy = (verts[i].y - center.y) * scale, vz = (verts[i].z - center.z) * scale;
         float fov = 240.f / (240.f + vz);
         objStr << "1,1764,2," << (cam.x + vx * fov) << ",3," << (cam.y + vy * fov) << ",32," << std::clamp(fov * 0.6f, 0.2f, 1.5f) << ";";
     }
     editor->createObjectsFromString(objStr.str().c_str(), true, true);
-    FLAlertLayer::create("3D Imported", "Placed 3D model vertices into your level!", "OK")->show();
+    FLAlertLayer::create("3D Placed!", "Spawned 3D model vertices into your level!", "OK")->show();
 }
 class MediaControlPopup : public geode::Popup {
 protected:
     LevelEditorLayer* m_editor = nullptr;
+    CCLabelBMFont* m_statusLbl = nullptr;
     async::TaskHolder<Result<std::optional<std::filesystem::path>>> m_pickTask;
 
-    bool init(LevelEditorLayer* editor) {
-        if (!Popup::init(390.f, 230.f)) return false;
-        m_editor = editor;
-        this->setTitle("Custom Media & 3D Studio");
-        auto win = m_mainLayer->getContentSize();
+    void handlePickedFile(const fs::path& picked, bool forceSeq) {
+        std::error_code ec;
+        auto saveDir = Mod::get()->getSaveDir();
+        fs::create_directories(saveDir, ec);
+        std::string finalPath = picked.string();
 
-        auto makeBox = [&](const char* label, const std::string& val, float x, std::function<void(const std::string&)> cb) {
-            auto lbl = CCLabelBMFont::create(label, "goldFont.fnt");
-            lbl->setScale(0.45f);
-            lbl->setPosition({x, win.height - 52.f});
-            m_mainLayer->addChild(lbl);
+        if (!forceSeq) {
+            auto dest = saveDir / ("active_media" + picked.extension().string());
+            fs::copy_file(picked, dest, fs::copy_options::overwrite_existing, ec);
+            if (!ec && fs::exists(dest)) finalPath = dest.string();
+        }
 
-            auto inp = TextInput::create(68.f, val);
-            inp->setString(val);
-            inp->setCallback(cb);
-            inp->setPosition({x, win.height - 74.f});
-            m_mainLayer->addChild(inp);
-        };
+        CCTextureCache::sharedTextureCache()->removeTextureForKey(finalPath.c_str());
+        Mod::get()->setSettingValue("media-file", finalPath);
+        Mod::get()->setSettingValue("is-sequence", forceSeq);
+        Mod::get()->setSettingValue("enabled", true);
 
-        makeBox("FPS", fmt::format("{:.1f}", Mod::get()->getSettingValue<double>("fps")), 68.f, [](const std::string& s) {
-            if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("fps", std::clamp(*v, 1.0, 120.0));
-        });
-        makeBox("SIZE", fmt::format("{:.2f}", Mod::get()->getSettingValue<double>("scale")), 152.f, [](const std::string& s) {
-            if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("scale", std::clamp(*v, 0.1, 5.0));
-        });
-        makeBox("START", std::to_string(Mod::get()->getSettingValue<int64_t>("start-frame")), 236.f, [](const std::string& s) {
-            if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("start-frame", std::max<int64_t>(1, *v));
-        });
-        makeBox("END", std::to_string(Mod::get()->getSettingValue<int64_t>("end-frame")), 320.f, [](const std::string& s) {
-            if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("end-frame", std::max<int64_t>(0, *v));
-        });
-
-        auto addToggle = [&](const char* text, const char* key, float x, SEL_MenuHandler sel) {
-            auto tog = CCMenuItemToggler::createWithStandardSprites(this, sel, 0.65f);
-            tog->toggle(Mod::get()->getSettingValue<bool>(key));
-            tog->setPosition({x, win.height - 115.f});
-            m_buttonMenu->addChild(tog);
-            auto lbl = CCLabelBMFont::create(text, "bigFont.fnt");
-            lbl->setScale(0.32f);
-            lbl->setAnchorPoint({0.f, 0.5f});
-            lbl->setPosition({x + 15.f, win.height - 115.f});
-            m_mainLayer->addChild(lbl);
-        };
-
-        addToggle("VIDEO SEQ", "is-sequence", 42.f, menu_selector(MediaControlPopup::onTogSeq));
-        addToggle("ROTATE", "rotate-with-cube", 136.f, menu_selector(MediaControlPopup::onTogRot));
-        addToggle("ICON KIT", "show-in-garage", 220.f, menu_selector(MediaControlPopup::onTogGar));
-        addToggle("PROFILE", "show-in-profile", 304.f, menu_selector(MediaControlPopup::onTogProf));
-
-        auto pickSpr = ButtonSprite::create("Pick Media / 3D", "goldFont.fnt", "GJ_button_01.png", 0.7f);
-        auto pickBtn = CCMenuItemSpriteExtra::create(pickSpr, this, menu_selector(MediaControlPopup::onPickFile));
-        pickBtn->setPosition({110.f, 75.f});
-        m_buttonMenu->addChild(pickBtn);
-
-        auto placeSpr = ButtonSprite::create("Place 3D in Level", "goldFont.fnt", "GJ_button_02.png", 0.7f);
-        auto placeBtn = CCMenuItemSpriteExtra::create(placeSpr, this, menu_selector(MediaControlPopup::onPlaceLevel));
-        placeBtn->setPosition({275.f, 75.f});
-        m_buttonMenu->addChild(placeBtn);
-
-        auto clearSpr = ButtonSprite::create("Clear Cube", "goldFont.fnt", "GJ_button_06.png", 0.7f);
-        auto clearBtn = CCMenuItemSpriteExtra::create(clearSpr, this, menu_selector(MediaControlPopup::onClear));
-        clearBtn->setPosition({win.width / 2.f, 34.f});
-        m_buttonMenu->addChild(clearBtn);
-
-        return true;
+        if (m_statusLbl) {
+            m_statusLbl->setString(fmt::format("Loaded: {}", picked.filename().string()).c_str());
+        }
+        if (auto* garage = CCDirector::sharedDirector()->getRunningScene()->getChildByType<GJGarageLayer>(0)) {
+            if (garage->m_playerObject) {
+                garage->m_playerObject->updatePlayerFrame(GameManager::get()->getPlayerFrame(), IconType::Cube);
+            }
+        }
+        FLAlertLayer::create("Media Loaded!", fmt::format("Selected: {}", picked.filename().string()).c_str(), "OK")->show();
     }
 
-    void onTogSeq(CCObject* s) { Mod::get()->setSettingValue("is-sequence", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
-    void onTogRot(CCObject* s) { Mod::get()->setSettingValue("rotate-with-cube", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
-    void onTogGar(CCObject* s) { Mod::get()->setSettingValue("show-in-garage", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
-    void onTogProf(CCObject* s) { Mod::get()->setSettingValue("show-in-profile", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+    void launchPicker(const std::string& desc, std::vector<std::string> exts, bool forceSeq) {
+        file::FilePickOptions opts;
+        opts.defaultPath = "/sdcard/Download";
+        opts.filters.push_back({ desc, std::move(exts) });
 
-    void onPickFile(CCObject*) {
-        m_pickTask.spawn(file::pick(file::PickMode::OpenFile, {}), [](Result<std::optional<std::filesystem::path>> res) {
+        m_pickTask.spawn(file::pick(file::PickMode::OpenFile, opts), [this, forceSeq](Result<std::optional<std::filesystem::path>> res) {
             if (res.isErr()) {
                 FLAlertLayer::create("Picker Error", res.unwrapErr().c_str(), "OK")->show();
                 return;
             }
             auto opt = res.unwrap();
             if (!opt.has_value() || opt->empty()) return;
-
-            fs::path picked = *opt;
-            std::error_code ec;
-            auto saveDir = Mod::get()->getSaveDir();
-            fs::create_directories(saveDir, ec);
-            auto dest = saveDir / ("active_media" + picked.extension().string());
-            fs::copy_file(picked, dest, fs::copy_options::overwrite_existing, ec);
-
-            std::string finalPath = (!ec && fs::exists(dest)) ? dest.string() : picked.string();
-            CCTextureCache::sharedTextureCache()->removeTextureForKey(finalPath.c_str());
-
-            Mod::get()->setSettingValue("media-file", finalPath);
-            Mod::get()->setSettingValue("enabled", true);
-
-            if (auto* garage = CCDirector::sharedDirector()->getRunningScene()->getChildByType<GJGarageLayer>(0)) {
-                if (garage->m_playerObject) {
-                    garage->m_playerObject->updatePlayerFrame(GameManager::get()->getPlayerFrame(), IconType::Cube);
-                }
-            }
-            FLAlertLayer::create("Loaded!", fmt::format("Applied: {}", picked.filename().string()).c_str(), "OK")->show();
+            handlePickedFile(*opt, forceSeq);
         });
     }
+
+    bool init(LevelEditorLayer* editor) {
+        if (!Popup::init(430.f, 265.f)) return false;
+        m_editor = editor;
+        this->setTitle("Custom Media, GIFs & 3D Studio");
+        auto win = m_mainLayer->getContentSize();
+
+        auto makeDarkBox = [&](const char* label, const std::string& val, float x, std::function<void(const std::string&)> cb) {
+            auto lbl = CCLabelBMFont::create(label, "goldFont.fnt");
+            lbl->setScale(0.42f);
+            lbl->setAnchorPoint({1.f, 0.5f});
+            lbl->setPosition({x - 36.f, win.height - 56.f});
+            m_mainLayer->addChild(lbl);
+
+            auto bg = CCScale9Sprite::create("square02_small.png");
+            bg->setContentSize({64.f, 28.f});
+            bg->setOpacity(150);
+            bg->setPosition({x, win.height - 56.f});
+            m_mainLayer->addChild(bg);
+
+            auto inp = TextInput::create(60.f, val);
+            inp->setCommonFilter(CommonFilter::Float);
+            inp->setString(val);
+            inp->setCallback(cb);
+            inp->setPosition({x, win.height - 56.f});
+            m_mainLayer->addChild(inp);
+        };
+
+        makeDarkBox("FPS:", fmt::format("{:.1f}", Mod::get()->getSettingValue<double>("fps")), 86.f, [](const std::string& s) {
+            if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("fps", std::clamp(*v, 1.0, 120.0));
+        });
+        makeDarkBox("FRAMES:", std::to_string(Mod::get()->getSettingValue<int64_t>("end-frame")), 188.f, [](const std::string& s) {
+            if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("end-frame", std::max<int64_t>(0, *v));
+        });
+        makeDarkBox("START:", std::to_string(Mod::get()->getSettingValue<int64_t>("start-frame")), 286.f, [](const std::string& s) {
+            if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("start-frame", std::max<int64_t>(1, *v));
+        });
+        makeDarkBox("SIZE:", fmt::format("{:.2f}", Mod::get()->getSettingValue<double>("scale")), 380.f, [](const std::string& s) {
+            if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("scale", std::clamp(*v, 0.1, 5.0));
+        });
+        auto addToggle = [&](const char* text, const char* key, float x, SEL_MenuHandler sel) {
+            auto tog = CCMenuItemToggler::createWithStandardSprites(this, sel, 0.7f);
+            tog->toggle(Mod::get()->getSettingValue<bool>(key));
+            tog->setPosition({x, win.height - 96.f});
+            m_buttonMenu->addChild(tog);
+            auto lbl = CCLabelBMFont::create(text, "bigFont.fnt");
+            lbl->setScale(0.32f);
+            lbl->setAnchorPoint({0.f, 0.5f});
+            lbl->setPosition({x + 16.f, win.height - 96.f});
+            m_mainLayer->addChild(lbl);
+        };
+
+        addToggle("ENABLED", "enabled", 44.f, menu_selector(MediaControlPopup::onTogEn));
+        addToggle("ROTATE", "rotate-with-cube", 142.f, menu_selector(MediaControlPopup::onTogRot));
+        addToggle("ICON KIT", "show-in-garage", 236.f, menu_selector(MediaControlPopup::onTogGar));
+        addToggle("PROFILE", "show-in-profile", 332.f, menu_selector(MediaControlPopup::onTogProf));
+
+        auto b1 = CCMenuItemSpriteExtra::create(ButtonSprite::create("PICK GIF / IMAGE", "goldFont.fnt", "GJ_button_01.png", 0.65f), this, menu_selector(MediaControlPopup::onPickGifImg));
+        b1->setPosition({84.f, 120.f});
+        m_buttonMenu->addChild(b1);
+
+        auto b2 = CCMenuItemSpriteExtra::create(ButtonSprite::create("PICK VIDEO SEQ", "goldFont.fnt", "GJ_button_02.png", 0.65f), this, menu_selector(MediaControlPopup::onPickVideo));
+        b2->setPosition({218.f, 120.f});
+        m_buttonMenu->addChild(b2);
+
+        auto b3 = CCMenuItemSpriteExtra::create(ButtonSprite::create("PICK 3D .OBJ", "goldFont.fnt", "GJ_button_03.png", 0.65f), this, menu_selector(MediaControlPopup::onPickObj));
+        b3->setPosition({348.f, 120.f});
+        m_buttonMenu->addChild(b3);
+
+        auto b4 = CCMenuItemSpriteExtra::create(ButtonSprite::create("PLACE 3D IN LEVEL", "goldFont.fnt", "GJ_button_02.png", 0.68f), this, menu_selector(MediaControlPopup::onPlaceLevel));
+        b4->setPosition({215.f, 78.f});
+        m_buttonMenu->addChild(b4);
+
+        auto b5 = CCMenuItemSpriteExtra::create(ButtonSprite::create("CLEAR CUBE", "goldFont.fnt", "GJ_button_06.png", 0.65f), this, menu_selector(MediaControlPopup::onClear));
+        b5->setPosition({86.f, 36.f});
+        m_buttonMenu->addChild(b5);
+
+        auto cur = fs::path(Mod::get()->getSettingValue<std::string>("media-file")).filename().string();
+        m_statusLbl = CCLabelBMFont::create(cur.empty() ? "No file selected" : fmt::format("Active: {}", cur).c_str(), "chatFont.fnt");
+        m_statusLbl->setScale(0.75f);
+        m_statusLbl->setAnchorPoint({0.f, 0.5f});
+        m_statusLbl->setPosition({155.f, 36.f});
+        m_mainLayer->addChild(m_statusLbl);
+
+        return true;
+    }
+
+    void onTogEn(CCObject* s) { Mod::get()->setSettingValue("enabled", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+    void onTogRot(CCObject* s) { Mod::get()->setSettingValue("rotate-with-cube", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+    void onTogGar(CCObject* s) { Mod::get()->setSettingValue("show-in-garage", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+    void onTogProf(CCObject* s) { Mod::get()->setSettingValue("show-in-profile", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+
+    void onPickGifImg(CCObject*) { launchPicker("Images & GIFs", {"*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp"}, false); }
+    void onPickVideo(CCObject*)  { launchPicker("First Video Frame (frame_0001.png)", {"*.png", "*.jpg", "*.jpeg"}, true); }
+    void onPickObj(CCObject*)    { launchPicker("3D Models (.obj)", {"*.obj"}, false); }
 
     void onPlaceLevel(CCObject*) {
         auto p = fs::path(Mod::get()->getSettingValue<std::string>("media-file"));
         if (!m_editor) {
-            FLAlertLayer::create("Editor Only", "Open a level in the Level Editor first to place 3D objects!", "OK")->show();
+            FLAlertLayer::create("Editor Only", "Open a level in the Level Editor first!", "OK")->show();
             return;
         }
         importObjIntoEditor(m_editor, p);
@@ -183,6 +223,7 @@ protected:
 
     void onClear(CCObject*) {
         Mod::get()->setSettingValue("media-file", std::string(""));
+        if (m_statusLbl) m_statusLbl->setString("No file selected");
         if (auto* garage = CCDirector::sharedDirector()->getRunningScene()->getChildByType<GJGarageLayer>(0)) {
             if (garage->m_playerObject) {
                 garage->m_playerObject->updatePlayerFrame(GameManager::get()->getPlayerFrame(), IconType::Cube);
