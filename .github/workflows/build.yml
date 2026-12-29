@@ -7,7 +7,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch stb_image.h
-        run: git clone --depth 1 https://github.com /tmp/stb && cp /tmp/stb/stb_image.h src/stb_image.h
+        run: gh repo clone nothings/stb /tmp/stb -- --depth 1 && cp /tmp/stb/stb_image.h src/stb_image.h
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build the mod
         uses: geode-sdk/build-geode-mod@main
         with:
