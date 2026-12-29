@@ -22,7 +22,6 @@
 #include <cmath>
 
 #define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_GIF
 #include "stb_image.h"
 
 using namespace geode::prelude;
@@ -31,41 +30,117 @@ namespace fs = std::filesystem;
 struct Vec3 { float x, y, z; };
 struct Tri { int a, b, c; };
 
-static void importObjIntoEditor(LevelEditorLayer* editor, const fs::path& objPath) {
-    if (!editor || objPath.empty() || !fs::exists(objPath)) {
-        FLAlertLayer::create("No 3D File", "Tap PICK 3D .OBJ first to select a 3D model!", "OK")->show();
+// Converts RGB (0-255) to GD HSV string (Hue -180..180, Sat 0..1, Val 0..1) for Object 917 (white pixel block)
+static std::string rgbToGdHsv(unsigned char r, unsigned char g, unsigned char b) {
+    float rf = r / 255.f, gf = g / 255.f, bf = b / 255.f;
+    float mx = std::max({rf, gf, bf}), mn = std::min({rf, gf, bf});
+    float d = mx - mn, h = 0.f;
+    if (d > 0.0001f) {
+        if (mx == rf) h = 60.f * std::fmod((gf - bf) / d, 6.f);
+        else if (mx == gf) h = 60.f * (((bf - rf) / d) + 2.f);
+        else h = 60.f * (((rf - gf) / d) + 4.f);
+    }
+    if (h < 0.f) h += 360.f;
+    if (h > 180.f) h -= 360.f;
+    float s = (mx <= 0.0001f) ? 0.f : (d / mx);
+    return fmt::format("{:.0f}a{:.2f}a{:.2f}a0a0", h, s, mx);
+}
+
+static void importMediaIntoEditor(LevelEditorLayer* editor, const fs::path& filePath) {
+    if (!editor) {
+        FLAlertLayer::create("Editor Only", "Open a level in the Level Editor first!", "OK")->show();
         return;
     }
-    std::ifstream file(objPath);
-    if (!file) return;
-    std::vector<Vec3> verts;
-    std::string line;
-    Vec3 minV{1e9f, 1e9f, 1e9f}, maxV{-1e9f, -1e9f, -1e9f};
-    while (std::getline(file, line)) {
-        std::istringstream iss(line);
-        std::string prefix;
-        iss >> prefix;
-        if (prefix == "v") {
-            Vec3 v{};
-            iss >> v.x >> v.y >> v.z;
-            minV = {std::min(minV.x, v.x), std::min(minV.y, v.y), std::min(minV.z, v.z)};
-            maxV = {std::max(maxV.x, v.x), std::max(maxV.y, v.y), std::max(maxV.z, v.z)};
-            verts.push_back(v);
+    if (filePath.empty() || !fs::exists(filePath)) {
+        FLAlertLayer::create("No File Selected", "Tap PICK GIF / IMAGE or PICK 3D .OBJ first!", "OK")->show();
+        return;
+    }
+
+    auto ext = filePath.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    CCPoint cam = editor->m_objectLayer
+        ? editor->m_objectLayer->convertToNodeSpace(CCDirector::sharedDirector()->getWinSize() / 2)
+        : CCPoint(300.f, 200.f);
+
+    if (ext == ".obj") {
+        std::ifstream file(filePath);
+        if (!file) return;
+        std::vector<Vec3> verts;
+        std::string line;
+        Vec3 minV{1e9f, 1e9f, 1e9f}, maxV{-1e9f, -1e9f, -1e9f};
+        while (std::getline(file, line)) {
+            std::istringstream iss(line);
+            std::string prefix;
+            iss >> prefix;
+            if (prefix == "v") {
+                Vec3 v{};
+                iss >> v.x >> v.y >> v.z;
+                minV = {std::min(minV.x, v.x), std::min(minV.y, v.y), std::min(minV.z, v.z)};
+                maxV = {std::max(maxV.x, v.x), std::max(maxV.y, v.y), std::max(maxV.z, v.z)};
+                verts.push_back(v);
+            }
+        }
+        if (verts.empty()) {
+            FLAlertLayer::create("Invalid OBJ", "Could not read vertices from .obj file.", "OK")->show();
+            return;
+        }
+        Vec3 center{(minV.x + maxV.x) * 0.5f, (minV.y + maxV.y) * 0.5f, (minV.z + maxV.z) * 0.5f};
+        float scale = 150.f / std::max({maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z, 0.001f});
+        std::stringstream objStr;
+        size_t step = std::max<size_t>(1, verts.size() / 500);
+        int count = 0;
+        for (size_t i = 0; i < verts.size(); i += step) {
+            float vx = (verts[i].x - center.x) * scale, vy = (verts[i].y - center.y) * scale, vz = (verts[i].z - center.z) * scale;
+            float fov = 240.f / (240.f + vz);
+            objStr << "1,1764,2," << (cam.x + vx * fov) << ",3," << (cam.y + vy * fov) << ",32," << std::clamp(fov * 0.65f, 0.2f, 1.5f) << ";";
+            count++;
+        }
+        editor->createObjectsFromString(objStr.str().c_str(), true, true);
+        FLAlertLayer::create("3D Imported!", fmt::format("Placed {} 3D model points into your level!", count).c_str(), "OK")->show();
+        return;
+    }
+
+    // Image or GIF -> Convert pixels into colored GD blocks (Object 917) at camera center!
+    int w = 0, h = 0, comp = 0;
+    unsigned char* pixels = stbi_load(filePath.string().c_str(), &w, &h, &comp, 4);
+    if (!pixels || w <= 0 || h <= 0) {
+        if (pixels) stbi_image_free(pixels);
+        FLAlertLayer::create("Load Failed", "Could not decode image/GIF pixels.", "OK")->show();
+        return;
+    }
+
+    int targetW = std::clamp(static_cast<int>(Mod::get()->getSettingValue<int64_t>("grid-width")), 8, 64);
+    int targetH = std::max(1, (h * targetW) / w);
+    float blockStep = 7.5f * static_cast<float>(Mod::get()->getSettingValue<double>("scale"));
+    float blockScale = 0.25f * static_cast<float>(Mod::get()->getSettingValue<double>("scale"));
+
+    std::stringstream objStr;
+    int placed = 0;
+    for (int gy = 0; gy < targetH; ++gy) {
+        for (int gx = 0; gx < targetW; ++gx) {
+            int sx = (gx * w) / targetW;
+            int sy = (gy * h) / targetH;
+            size_t idx = (static_cast<size_t>(sy) * w + sx) * 4;
+            unsigned char r = pixels[idx], g = pixels[idx + 1], b = pixels[idx + 2], a = pixels[idx + 3];
+            if (a < 80) continue; // Skip transparent background pixels
+
+            float px = cam.x + (gx - targetW * 0.5f) * blockStep;
+            float py = cam.y + ((targetH - 1 - gy) - targetH * 0.5f) * blockStep;
+            auto hsv = rgbToGdHsv(r, g, b);
+            // Object 917 = tintable mini block, 21=1 (Base Color 1), 41=1 (HSV enabled), 43=HSV string
+            objStr << "1,917,2," << px << ",3," << py << ",32," << blockScale << ",21,1,41,1,43," << hsv << ";";
+            placed++;
         }
     }
-    if (verts.empty()) return;
-    Vec3 center{(minV.x + maxV.x) * 0.5f, (minV.y + maxV.y) * 0.5f, (minV.z + maxV.z) * 0.5f};
-    float scale = 150.f / std::max({maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z, 0.001f});
-    CCPoint cam = editor->m_objectLayer ? editor->m_objectLayer->convertToNodeSpace(CCDirector::sharedDirector()->getWinSize() / 2) : CCPoint(300.f, 200.f);
-    std::stringstream objStr;
-    size_t step = std::max<size_t>(1, verts.size() / 450);
-    for (size_t i = 0; i < verts.size(); i += step) {
-        float vx = (verts[i].x - center.x) * scale, vy = (verts[i].y - center.y) * scale, vz = (verts[i].z - center.z) * scale;
-        float fov = 240.f / (240.f + vz);
-        objStr << "1,1764,2," << (cam.x + vx * fov) << ",3," << (cam.y + vy * fov) << ",32," << std::clamp(fov * 0.6f, 0.2f, 1.5f) << ";";
+    stbi_image_free(pixels);
+
+    if (placed == 0) {
+        FLAlertLayer::create("Empty Image", "Image had no visible opaque pixels.", "OK")->show();
+        return;
     }
+
     editor->createObjectsFromString(objStr.str().c_str(), true, true);
-    FLAlertLayer::create("3D Placed!", "Spawned 3D model vertices into your level!", "OK")->show();
+    FLAlertLayer::create("Imported!", fmt::format("Placed {} pixel blocks ({}x{}) into your level!", placed, targetW, targetH).c_str(), "OK")->show();
 }
 class MediaControlPopup : public geode::Popup {
 protected:
@@ -101,10 +176,9 @@ protected:
         FLAlertLayer::create("Media Loaded!", fmt::format("Selected: {}", picked.filename().string()).c_str(), "OK")->show();
     }
 
-    void launchPicker(const std::string& desc, std::vector<std::string> exts, bool forceSeq) {
+    void launchPicker(bool forceSeq) {
         file::FilePickOptions opts;
         opts.defaultPath = "/sdcard/Download";
-        
 
         m_pickTask.spawn(file::pick(file::PickMode::OpenFile, opts), [this, forceSeq](auto res) {
             if (res.isErr()) {
@@ -144,18 +218,19 @@ protected:
             m_mainLayer->addChild(inp);
         };
 
-        makeDarkBox("FPS:", fmt::format("{:.1f}", Mod::get()->getSettingValue<double>("fps")), 86.f, [](const std::string& s) {
-            if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("fps", std::clamp(*v, 1.0, 120.0));
+        makeDarkBox("WIDTH:", std::to_string(Mod::get()->getSettingValue<int64_t>("grid-width")), 88.f, [](const std::string& s) {
+            if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("grid-width", std::clamp<int64_t>(*v, 8, 64));
         });
-        makeDarkBox("FRAMES:", std::to_string(Mod::get()->getSettingValue<int64_t>("end-frame")), 188.f, [](const std::string& s) {
+        makeDarkBox("FRAMES:", std::to_string(Mod::get()->getSettingValue<int64_t>("end-frame")), 190.f, [](const std::string& s) {
             if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("end-frame", std::max<int64_t>(0, *v));
         });
-        makeDarkBox("START:", std::to_string(Mod::get()->getSettingValue<int64_t>("start-frame")), 286.f, [](const std::string& s) {
-            if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("start-frame", std::max<int64_t>(1, *v));
+        makeDarkBox("FPS:", fmt::format("{:.1f}", Mod::get()->getSettingValue<double>("fps")), 286.f, [](const std::string& s) {
+            if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("fps", std::clamp(*v, 1.0, 120.0));
         });
         makeDarkBox("SIZE:", fmt::format("{:.2f}", Mod::get()->getSettingValue<double>("scale")), 380.f, [](const std::string& s) {
             if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("scale", std::clamp(*v, 0.1, 5.0));
         });
+
         auto addToggle = [&](const char* text, const char* key, float x, SEL_MenuHandler sel) {
             auto tog = CCMenuItemToggler::createWithStandardSprites(this, sel, 0.7f);
             tog->toggle(Mod::get()->getSettingValue<bool>(key));
@@ -185,7 +260,7 @@ protected:
         b3->setPosition({348.f, 120.f});
         m_buttonMenu->addChild(b3);
 
-        auto b4 = CCMenuItemSpriteExtra::create(ButtonSprite::create("PLACE 3D IN LEVEL", "goldFont.fnt", "GJ_button_02.png", 0.68f), this, menu_selector(MediaControlPopup::onPlaceLevel));
+        auto b4 = CCMenuItemSpriteExtra::create(ButtonSprite::create("PLACE IN LEVEL", "goldFont.fnt", "GJ_button_02.png", 0.72f), this, menu_selector(MediaControlPopup::onPlaceLevel));
         b4->setPosition({215.f, 78.f});
         m_buttonMenu->addChild(b4);
 
@@ -208,17 +283,13 @@ protected:
     void onTogGar(CCObject* s) { Mod::get()->setSettingValue("show-in-garage", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
     void onTogProf(CCObject* s) { Mod::get()->setSettingValue("show-in-profile", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
 
-    void onPickGifImg(CCObject*) { launchPicker("Images & GIFs", {"*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp"}, false); }
-    void onPickVideo(CCObject*)  { launchPicker("First Video Frame (frame_0001.png)", {"*.png", "*.jpg", "*.jpeg"}, true); }
-    void onPickObj(CCObject*)    { launchPicker("3D Models (.obj)", {"*.obj"}, false); }
+    void onPickGifImg(CCObject*) { launchPicker(false); }
+    void onPickVideo(CCObject*)  { launchPicker(true); }
+    void onPickObj(CCObject*)    { launchPicker(false); }
 
     void onPlaceLevel(CCObject*) {
         auto p = fs::path(Mod::get()->getSettingValue<std::string>("media-file"));
-        if (!m_editor) {
-            FLAlertLayer::create("Editor Only", "Open a level in the Level Editor first!", "OK")->show();
-            return;
-        }
-        importObjIntoEditor(m_editor, p);
+        importMediaIntoEditor(m_editor, p);
     }
 
     void onClear(CCObject*) {
@@ -430,6 +501,7 @@ public:
         }
     }
 };
+
 class $modify(MediaPlayerObject, PlayerObject) {
     struct Fields { MediaOverlayNode* m_mediaNode = nullptr; };
     bool init(int player, int ship, GJBaseGameLayer* gameLayer, CCLayer* layer, bool playLayer) {
@@ -439,6 +511,7 @@ class $modify(MediaPlayerObject, PlayerObject) {
             if (m_iconSprite) m_iconSprite->setVisible(false);
             if (m_iconSpriteSecondary) m_iconSpriteSecondary->setVisible(false);
             if (m_iconSpriteWhitener) m_iconSpriteWhitener->setVisible(false);
+cat << 'EOF' >> "$HOME/CustomMediaCube/src/main.cpp"
             if (m_iconGlow) m_iconGlow->setVisible(false);
             this->addChild(node, 10);
             m_fields->m_mediaNode = node;
