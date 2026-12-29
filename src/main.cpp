@@ -3,12 +3,16 @@
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/GJGarageLayer.hpp>
+#include <Geode/binding/ButtonSprite.hpp>
+#include <Geode/binding/CCMenuItemToggler.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/SimplePlayer.hpp>
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/ProfilePage.hpp>
 #include <Geode/modify/EditorUI.hpp>
-#include <Geode/ui/GeodeUI.hpp>
+#include <Geode/ui/Popup.hpp>
+#include <Geode/ui/TextInput.hpp>
+#include <Geode/utils/file.hpp>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -26,16 +30,13 @@ namespace fs = std::filesystem;
 struct Vec3 { float x, y, z; };
 struct Tri { int a, b, c; };
 
-// Spawns a 3D .obj model directly into the active Level Editor as real GD objects!
 static void importObjIntoEditor(LevelEditorLayer* editor, const fs::path& objPath) {
     if (!editor || !fs::exists(objPath)) return;
     std::ifstream file(objPath);
     if (!file) return;
-
     std::vector<Vec3> verts;
     std::string line;
     Vec3 minV{1e9f, 1e9f, 1e9f}, maxV{-1e9f, -1e9f, -1e9f};
-
     while (std::getline(file, line)) {
         std::istringstream iss(line);
         std::string prefix;
@@ -49,30 +50,136 @@ static void importObjIntoEditor(LevelEditorLayer* editor, const fs::path& objPat
         }
     }
     if (verts.empty()) return;
-
     Vec3 center{(minV.x + maxV.x) * 0.5f, (minV.y + maxV.y) * 0.5f, (minV.z + maxV.z) * 0.5f};
-    float ext = std::max({maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z, 0.001f});
-    float scale = 150.f / ext;
-
-    // Place near current camera center in the editor
+    float scale = 150.f / std::max({maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z, 0.001f});
     CCPoint cam = editor->m_objectLayer ? editor->m_objectLayer->convertToNodeSpace(CCDirector::sharedDirector()->getWinSize() / 2) : CCPoint(300.f, 200.f);
     std::stringstream objStr;
-    size_t step = std::max<size_t>(1, verts.size() / 400); // Cap at 400 clean objects so editor stays fast
-
+    size_t step = std::max<size_t>(1, verts.size() / 400);
     for (size_t i = 0; i < verts.size(); i += step) {
-        float vx = (verts[i].x - center.x) * scale;
-        float vy = (verts[i].y - center.y) * scale;
-        float vz = (verts[i].z - center.z) * scale;
+        float vx = (verts[i].x - center.x) * scale, vy = (verts[i].y - center.y) * scale, vz = (verts[i].z - center.z) * scale;
         float fov = 240.f / (240.f + vz);
-        float px = cam.x + vx * fov;
-        float py = cam.y + vy * fov;
-        float sc = std::clamp(fov * 0.6f, 0.2f, 1.5f);
-        objStr << "1,1764,2," << px << ",3," << py << ",32," << sc << ";";
+        objStr << "1,1764,2," << (cam.x + vx * fov) << ",3," << (cam.y + vy * fov) << ",32," << std::clamp(fov * 0.6f, 0.2f, 1.5f) << ";";
+    }
+    editor->createObjectsFromString(objStr.str().c_str(), true, true);
+    FLAlertLayer::create("3D Imported", "Placed 3D model vertices into your level!", "OK")->show();
+}
+
+class MediaControlPopup : public geode::Popup<> {
+protected:
+    LevelEditorLayer* m_editor = nullptr;
+    TextInput* m_fpsInput = nullptr;
+    TextInput* m_scaleInput = nullptr;
+    TextInput* m_startInput = nullptr;
+    TextInput* m_endInput = nullptr;
+
+    bool setup() override {
+        this->setTitle("Custom Media & 3D Studio");
+        auto win = m_mainLayer->getContentSize();
+
+        auto makeBox = [&](const char* label, const std::string& val, float x, std::function<void(const std::string&)> cb) {
+            auto lbl = CCLabelBMFont::create(label, "goldFont.fnt");
+            lbl->setScale(0.45f);
+            lbl->setPosition({x, win.height - 52.f});
+            m_mainLayer->addChild(lbl);
+
+            auto inp = TextInput::create(68.f, val);
+            inp->setString(val);
+            inp->setCallback(cb);
+            inp->setPosition({x, win.height - 74.f});
+            m_mainLayer->addChild(inp);
+            return inp;
+        };
+
+        m_fpsInput = makeBox("FPS", fmt::format("{:.1f}", Mod::get()->getSettingValue<double>("fps")), 68.f, [](const std::string& s) {
+            if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("fps", std::clamp(*v, 1.0, 120.0));
+        });
+        m_scaleInput = makeBox("SIZE", fmt::format("{:.2f}", Mod::get()->getSettingValue<double>("scale")), 152.f, [](const std::string& s) {
+            if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("scale", std::clamp(*v, 0.1, 5.0));
+        });
+        m_startInput = makeBox("START", std::to_string(Mod::get()->getSettingValue<int64_t>("start-frame")), 236.f, [](const std::string& s) {
+            if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("start-frame", std::max<int64_t>(1, *v));
+        });
+        m_endInput = makeBox("END", std::to_string(Mod::get()->getSettingValue<int64_t>("end-frame")), 320.f, [](const std::string& s) {
+            if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("end-frame", std::max<int64_t>(0, *v));
+        });
+
+        auto addToggle = [&](const char* text, const char* key, float x, SEL_MenuHandler sel) {
+            auto tog = CCMenuItemToggler::createWithStandardSprites(this, sel, 0.65f);
+            tog->toggle(Mod::get()->getSettingValue<bool>(key));
+            tog->setPosition({x, win.height - 115.f});
+            m_buttonMenu->addChild(tog);
+            auto lbl = CCLabelBMFont::create(text, "bigFont.fnt");
+            lbl->setScale(0.32f);
+            lbl->setAnchorPoint({0.f, 0.5f});
+            lbl->setPosition({x + 15.f, win.height - 115.f});
+            m_mainLayer->addChild(lbl);
+        };
+
+        addToggle("VIDEO SEQ", "is-sequence", 42.f, menu_selector(MediaControlPopup::onTogSeq));
+        addToggle("ROTATE", "rotate-with-cube", 136.f, menu_selector(MediaControlPopup::onTogRot));
+        addToggle("ICON KIT", "show-in-garage", 220.f, menu_selector(MediaControlPopup::onTogGar));
+        addToggle("PROFILE", "show-in-profile", 304.f, menu_selector(MediaControlPopup::onTogProf));
+
+        auto pickSpr = ButtonSprite::create("Pick Media / 3D", "goldFont.fnt", "GJ_button_01.png", 0.7f);
+        auto pickBtn = CCMenuItemSpriteExtra::create(pickSpr, this, menu_selector(MediaControlPopup::onPickFile));
+        pickBtn->setPosition({110.f, 75.f});
+        m_buttonMenu->addChild(pickBtn);
+
+        auto placeSpr = ButtonSprite::create("Place 3D in Level", "goldFont.fnt", "GJ_button_02.png", 0.7f);
+        auto placeBtn = CCMenuItemSpriteExtra::create(placeSpr, this, menu_selector(MediaControlPopup::onPlaceLevel));
+        placeBtn->setPosition({275.f, 75.f});
+        m_buttonMenu->addChild(placeBtn);
+
+        auto clearSpr = ButtonSprite::create("Clear Cube", "goldFont.fnt", "GJ_button_06.png", 0.7f);
+        auto clearBtn = CCMenuItemSpriteExtra::create(clearSpr, this, menu_selector(MediaControlPopup::onClear));
+        clearBtn->setPosition({win.width / 2.f, 34.f});
+        m_buttonMenu->addChild(clearBtn);
+
+        return true;
     }
 
-    editor->createObjectsFromString(objStr.str().c_str(), true, true);
-    FLAlertLayer::create("3D Model Imported", "Placed 3D model vertices into your level at camera center!", "OK")->show();
-}
+    void onTogSeq(CCObject* s) { Mod::get()->setSettingValue("is-sequence", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+    void onTogRot(CCObject* s) { Mod::get()->setSettingValue("rotate-with-cube", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+    void onTogGar(CCObject* s) { Mod::get()->setSettingValue("show-in-garage", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+    void onTogProf(CCObject* s) { Mod::get()->setSettingValue("show-in-profile", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
+
+    void onPickFile(CCObject*) {
+        file::FilePickOptions opts;
+        file::pick(file::PickMode::OpenFile, opts).listen([](Result<std::filesystem::path> res) {
+            if (res.isOk() && !res.unwrap().empty()) {
+                Mod::get()->setSettingValue("media-file", res.unwrap().string());
+                Mod::get()->setSettingValue("enabled", true);
+                FLAlertLayer::create("Loaded", "Selected file! Re-enter Icon Kit or Level to preview.", "OK")->show();
+            }
+        });
+    }
+
+    void onPlaceLevel(CCObject*) {
+        auto p = fs::path(Mod::get()->getSettingValue<std::string>("media-file"));
+        if (!m_editor) {
+            FLAlertLayer::create("Editor Only", "Open a level in the Level Editor first to place 3D objects!", "OK")->show();
+            return;
+        }
+        importObjIntoEditor(m_editor, p);
+    }
+
+    void onClear(CCObject*) {
+        Mod::get()->setSettingValue("media-file", std::string(""));
+        FLAlertLayer::create("Cleared", "Reset cube back to standard GD icon.", "OK")->show();
+    }
+
+public:
+    static MediaControlPopup* create(LevelEditorLayer* editor = nullptr) {
+        auto ret = new MediaControlPopup();
+        ret->m_editor = editor;
+        if (ret && ret->initAnchored(390.f, 230.f)) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+};
 class MediaOverlayNode : public CCNode {
 protected:
     CCSprite* m_sprite = nullptr;
@@ -316,49 +423,35 @@ class $modify(MediaProfilePage, ProfilePage) {
     }
 };
 
-// Direct Button inside the Cube Shop / Icon Kit!
 class $modify(MediaGarageLayer, GJGarageLayer) {
     bool init() {
         if (!GJGarageLayer::init()) return false;
         auto spr = CCSprite::createWithSpriteFrameName("GJ_plusBtn_001.png");
         spr->setScale(0.75f);
-        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(MediaGarageLayer::onOpenCubeMedia));
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(MediaGarageLayer::onOpenPopup));
         auto menu = CCMenu::createWithItem(btn);
         menu->setPosition({35.f, 80.f});
         this->addChild(menu, 20);
         return true;
     }
-    void onOpenCubeMedia(CCObject*) {
-        geode::openSettingsPopup(Mod::get());
+    void onOpenPopup(CCObject*) {
+        MediaControlPopup::create(nullptr)->show();
     }
 };
 
-// Direct Import Button inside the Level Editor!
 class $modify(MediaEditorUI, EditorUI) {
     bool init(LevelEditorLayer* editor) {
         if (!EditorUI::init(editor)) return false;
         auto spr = CCSprite::createWithSpriteFrameName("GJ_plusBtn_001.png");
         spr->setScale(0.7f);
-        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(MediaEditorUI::onImportLevelMedia));
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(MediaEditorUI::onOpenPopup));
         auto menu = CCMenu::createWithItem(btn);
         auto winSize = CCDirector::sharedDirector()->getWinSize();
         menu->setPosition({winSize.width - 110.f, winSize.height - 28.f});
         this->addChild(menu, 20);
         return true;
     }
-    void onImportLevelMedia(CCObject*) {
-        auto pathStr = Mod::get()->getSettingValue<std::string>("media-file");
-        if (pathStr.empty()) {
-            geode::openSettingsPopup(Mod::get());
-            return;
-        }
-        fs::path p(pathStr);
-        auto ext = p.extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-        if (ext == ".obj") {
-            importObjIntoEditor(m_editorLayer, p);
-        } else {
-            geode::openSettingsPopup(Mod::get());
-        }
+    void onOpenPopup(CCObject*) {
+        MediaControlPopup::create(m_editorLayer)->show();
     }
 };
