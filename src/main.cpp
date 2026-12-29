@@ -71,11 +71,11 @@ class MediaControlPopup : public geode::Popup {
 protected:
     LevelEditorLayer* m_editor = nullptr;
     CCLabelBMFont* m_statusLbl = nullptr;
-    async::TaskHolder<Result<std::optional<std::filesystem::path>>> m_pickTask;
+    async::TaskHolder<Result<std::optional<asp::fs::Path>>> m_pickTask;
 
     void handlePickedFile(const fs::path& picked, bool forceSeq) {
         std::error_code ec;
-        auto saveDir = Mod::get()->getSaveDir();
+        fs::path saveDir(Mod::get()->getSaveDir().string());
         fs::create_directories(saveDir, ec);
         std::string finalPath = picked.string();
 
@@ -104,16 +104,16 @@ protected:
     void launchPicker(const std::string& desc, std::vector<std::string> exts, bool forceSeq) {
         file::FilePickOptions opts;
         opts.defaultPath = "/sdcard/Download";
-        opts.filters.push_back({ desc, std::move(exts) });
+        file::FilePickOptions::Filter f; f.description = desc; f.files = std::move(exts); opts.filters.push_back(std::move(f));
 
-        m_pickTask.spawn(file::pick(file::PickMode::OpenFile, opts), [this, forceSeq](Result<std::optional<std::filesystem::path>> res) {
+        m_pickTask.spawn(file::pick(file::PickMode::OpenFile, opts), [this, forceSeq](auto res) {
             if (res.isErr()) {
                 FLAlertLayer::create("Picker Error", res.unwrapErr().c_str(), "OK")->show();
                 return;
             }
             auto opt = res.unwrap();
             if (!opt.has_value() || opt->empty()) return;
-            handlePickedFile(*opt, forceSeq);
+            handlePickedFile(fs::path(opt->string()), forceSeq);
         });
     }
 
