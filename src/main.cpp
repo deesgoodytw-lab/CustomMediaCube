@@ -64,15 +64,13 @@ static void importObjIntoEditor(LevelEditorLayer* editor, const fs::path& objPat
     FLAlertLayer::create("3D Imported", "Placed 3D model vertices into your level!", "OK")->show();
 }
 
-class MediaControlPopup : public geode::Popup<> {
+class MediaControlPopup : public geode::Popup {
 protected:
     LevelEditorLayer* m_editor = nullptr;
-    TextInput* m_fpsInput = nullptr;
-    TextInput* m_scaleInput = nullptr;
-    TextInput* m_startInput = nullptr;
-    TextInput* m_endInput = nullptr;
 
-    bool setup() override {
+    bool init(LevelEditorLayer* editor) {
+        if (!Popup::init(390.f, 230.f)) return false;
+        m_editor = editor;
         this->setTitle("Custom Media & 3D Studio");
         auto win = m_mainLayer->getContentSize();
 
@@ -87,19 +85,18 @@ protected:
             inp->setCallback(cb);
             inp->setPosition({x, win.height - 74.f});
             m_mainLayer->addChild(inp);
-            return inp;
         };
 
-        m_fpsInput = makeBox("FPS", fmt::format("{:.1f}", Mod::get()->getSettingValue<double>("fps")), 68.f, [](const std::string& s) {
+        makeBox("FPS", fmt::format("{:.1f}", Mod::get()->getSettingValue<double>("fps")), 68.f, [](const std::string& s) {
             if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("fps", std::clamp(*v, 1.0, 120.0));
         });
-        m_scaleInput = makeBox("SIZE", fmt::format("{:.2f}", Mod::get()->getSettingValue<double>("scale")), 152.f, [](const std::string& s) {
+        makeBox("SIZE", fmt::format("{:.2f}", Mod::get()->getSettingValue<double>("scale")), 152.f, [](const std::string& s) {
             if (auto v = numFromString<double>(s)) Mod::get()->setSettingValue("scale", std::clamp(*v, 0.1, 5.0));
         });
-        m_startInput = makeBox("START", std::to_string(Mod::get()->getSettingValue<int64_t>("start-frame")), 236.f, [](const std::string& s) {
+        makeBox("START", std::to_string(Mod::get()->getSettingValue<int64_t>("start-frame")), 236.f, [](const std::string& s) {
             if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("start-frame", std::max<int64_t>(1, *v));
         });
-        m_endInput = makeBox("END", std::to_string(Mod::get()->getSettingValue<int64_t>("end-frame")), 320.f, [](const std::string& s) {
+        makeBox("END", std::to_string(Mod::get()->getSettingValue<int64_t>("end-frame")), 320.f, [](const std::string& s) {
             if (auto v = numFromString<int64_t>(s)) Mod::get()->setSettingValue("end-frame", std::max<int64_t>(0, *v));
         });
 
@@ -144,12 +141,13 @@ protected:
     void onTogProf(CCObject* s) { Mod::get()->setSettingValue("show-in-profile", !static_cast<CCMenuItemToggler*>(s)->isToggled()); }
 
     void onPickFile(CCObject*) {
-        file::FilePickOptions opts;
-        file::pick(file::PickMode::OpenFile, opts).listen([](Result<std::filesystem::path> res) {
-            if (res.isOk() && !res.unwrap().empty()) {
-                Mod::get()->setSettingValue("media-file", res.unwrap().string());
-                Mod::get()->setSettingValue("enabled", true);
-                FLAlertLayer::create("Loaded", "Selected file! Re-enter Icon Kit or Level to preview.", "OK")->show();
+        async::spawn(file::pick(file::PickMode::OpenFile, {}), [](auto res) {
+            if (res.isOk()) {
+                if (auto opt = res.unwrap(); opt.has_value() && !opt->empty()) {
+                    Mod::get()->setSettingValue("media-file", opt->string());
+                    Mod::get()->setSettingValue("enabled", true);
+                    FLAlertLayer::create("Loaded", "Selected file! Re-enter Icon Kit or Level to preview.", "OK")->show();
+                }
             }
         });
     }
@@ -171,8 +169,7 @@ protected:
 public:
     static MediaControlPopup* create(LevelEditorLayer* editor = nullptr) {
         auto ret = new MediaControlPopup();
-        ret->m_editor = editor;
-        if (ret && ret->initAnchored(390.f, 230.f)) {
+        if (ret && ret->init(editor)) {
             ret->autorelease();
             return ret;
         }
@@ -435,7 +432,7 @@ class $modify(MediaGarageLayer, GJGarageLayer) {
         return true;
     }
     void onOpenPopup(CCObject*) {
-        MediaControlPopup::create(nullptr)->show();
+        if (auto pop = MediaControlPopup::create(nullptr)) pop->show();
     }
 };
 
@@ -452,6 +449,6 @@ class $modify(MediaEditorUI, EditorUI) {
         return true;
     }
     void onOpenPopup(CCObject*) {
-        MediaControlPopup::create(m_editorLayer)->show();
+        if (auto pop = MediaControlPopup::create(m_editorLayer)) pop->show();
     }
 };
