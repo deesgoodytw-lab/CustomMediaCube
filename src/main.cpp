@@ -1,5 +1,4 @@
 #include <Geode/Geode.hpp>
-#include <Geode/loader/SettingV3.hpp>
 #include <Geode/binding/SimplePlayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/SimplePlayer.hpp>
@@ -40,9 +39,9 @@ public:
         for (auto* tex : m_textures) if (tex) tex->release();
     }
 
-    static MediaOverlayNode* create(const fs::path& filePath) {
+    static MediaOverlayNode* create(const std::string& pathStr) {
         auto ret = new MediaOverlayNode();
-        if (ret && ret->initWithMedia(filePath)) {
+        if (ret && ret->initWithMedia(fs::path(pathStr))) {
             ret->autorelease();
             return ret;
         }
@@ -203,7 +202,6 @@ public:
         this->scheduleUpdate();
         return true;
     }
-
     void update(float dt) override {
         this->setScale(static_cast<float>(Mod::get()->getSettingValue<double>("scale")));
         if (m_is3D) {
@@ -227,10 +225,11 @@ public:
 
 class $modify(MediaPlayerObject, PlayerObject) {
     struct Fields { MediaOverlayNode* m_mediaNode = nullptr; };
+
     bool init(int player, int ship, GJBaseGameLayer* gameLayer, CCLayer* layer, bool playLayer) {
         if (!PlayerObject::init(player, ship, gameLayer, layer, playLayer)) return false;
         if (!Mod::get()->getSettingValue<bool>("enabled")) return true;
-        if (auto node = MediaOverlayNode::create(Mod::get()->getSettingValue<std::filesystem::path>("media-file"))) {
+        if (auto node = MediaOverlayNode::create(Mod::get()->getSettingValue<std::string>("media-file"))) {
             if (m_iconSprite) m_iconSprite->setVisible(false);
             if (m_iconSpriteSecondary) m_iconSpriteSecondary->setVisible(false);
             if (m_iconSpriteWhitener) m_iconSpriteWhitener->setVisible(false);
@@ -240,9 +239,12 @@ class $modify(MediaPlayerObject, PlayerObject) {
         }
         return true;
     }
+
     void update(float dt) override {
         PlayerObject::update(dt);
-        if (m_fields->m_mediaNode && !Mod::get()->getSettingValue<bool>("rotate-with-cube")) m_fields->m_mediaNode->setRotation(-this->getRotation());
+        if (m_fields->m_mediaNode && !Mod::get()->getSettingValue<bool>("rotate-with-cube")) {
+            m_fields->m_mediaNode->setRotation(-this->getRotation());
+        }
     }
 };
 
@@ -252,7 +254,7 @@ class $modify(MediaSimplePlayer, SimplePlayer) {
         if (!Mod::get()->getSettingValue<bool>("enabled") || !Mod::get()->getSettingValue<bool>("show-in-garage") || type != IconType::Cube) return;
         if (!this->getParent() || !typeinfo_cast<GJGarageLayer*>(this->getParent())) return;
         if (auto existing = this->getChildByID("media-cube-overlay")) existing->removeFromParent();
-        if (auto node = MediaOverlayNode::create(Mod::get()->getSettingValue<std::filesystem::path>("media-file"))) {
+        if (auto node = MediaOverlayNode::create(Mod::get()->getSettingValue<std::string>("media-file"))) {
             node->setID("media-cube-overlay");
             if (m_firstLayer) m_firstLayer->setVisible(false);
             if (m_secondLayer) m_secondLayer->setVisible(false);
@@ -267,9 +269,9 @@ class $modify(MediaProfilePage, ProfilePage) {
     void loadPageFromUserInfo(GJUserScore* score) {
         ProfilePage::loadPageFromUserInfo(score);
         if (!Mod::get()->getSettingValue<bool>("enabled") || !Mod::get()->getSettingValue<bool>("show-in-profile") || !m_ownProfile) return;
-        if (auto* player = typeinfo_cast<SimplePlayer*>(this->getChildByIDRecursive("player-icon"))) {
+        if (auto* player = static_cast<SimplePlayer*>(this->getChildByIDRecursive("player-icon"))) {
             if (auto existing = player->getChildByID("media-cube-overlay")) existing->removeFromParent();
-            if (auto node = MediaOverlayNode::create(Mod::get()->getSettingValue<std::filesystem::path>("media-file"))) {
+            if (auto node = MediaOverlayNode::create(Mod::get()->getSettingValue<std::string>("media-file"))) {
                 node->setID("media-cube-overlay");
                 if (player->m_firstLayer) player->m_firstLayer->setVisible(false);
                 if (player->m_secondLayer) player->m_secondLayer->setVisible(false);
