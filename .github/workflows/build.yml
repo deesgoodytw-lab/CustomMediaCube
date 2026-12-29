@@ -7,7 +7,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch stb_image.h
-        run: curl -fsSL https://githubusercontent.com -o src/stb_image.h
+        run: git clone --depth 1 https://github.com /tmp/stb && cp /tmp/stb/stb_image.h src/stb_image.h
       - name: Build the mod
         uses: geode-sdk/build-geode-mod@main
         with:
